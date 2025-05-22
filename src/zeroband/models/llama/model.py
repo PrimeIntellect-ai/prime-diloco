@@ -10,8 +10,6 @@
 # Llama 2 is licensed under the LLAMA 2 Community License,
 # Copyright (c) Meta Platforms, Inc. All Rights Reserved.
 
-
-import contextlib
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
@@ -21,7 +19,6 @@ from zeroband.models.norms import build_norm
 from zeroband.config import AttnFnType
 
 from torch.nn.attention.flex_attention import create_block_mask, flex_attention, BlockMask, _DEFAULT_SPARSE_BLOCK_SIZE
-from torch.nn.attention import SDPBackend, sdpa_kernel
 
 from zeroband.utils.mfu_tracker import FlopCounter
 
@@ -291,9 +288,8 @@ class Attention(nn.Module):
         return self.wo(output)
 
     def _sdpa_attention(self, xq, xk, xv, flop_counter: FlopCounter) -> torch.Tensor:
-        with sdpa_kernel(SDPBackend.MATH) if self.attn_fn == "math" else contextlib.nullcontext():
-            output = torch.nn.functional.scaled_dot_product_attention(xq, xk, xv, is_causal=True)
-            flop_counter.track_mha_attention(xq, xk, xv, is_causal=True)
+        output = torch.nn.functional.scaled_dot_product_attention(xq, xk, xv, is_causal=True)
+        flop_counter.track_mha_attention(xq, xk, xv, is_causal=True)
 
         output = output.transpose(1, 2).contiguous()  # (bs, seqlen, n_local_heads, head_dim)
         return output
@@ -314,7 +310,7 @@ class Attention(nn.Module):
             block_mask: BlockMask | None,
             flop_counter: FlopCounter,
     ) -> torch.Tensor:
-        if block_mask is not None:
+        if block_mask is not None and self.attn_fn == "flex":
             return self._flex_attention_with_seqlens(xq, xk, xv, block_mask, flop_counter=flop_counter)
         else:
             return self._sdpa_attention(xq, xk, xv, flop_counter=flop_counter)

@@ -11,6 +11,7 @@ dependencies = [
     "transformers>=4.44.2",
     "datasets>=3.0.0",
     "pydantic_config @ git+https://github.com/samsja/pydantic_config.git@b7becc3",
+    "tomli",
     "torchdata>=0.8.0",
     "fsspec[gcs]>=2024.3.1",
     "ninja",
@@ -18,7 +19,10 @@ dependencies = [
     "pyarrow",
     "psutil",
     "wandb",
-    "imageio[ffmpeg]"
+    "numba",
+    "imageio[ffmpeg]",
+    "pccl @ git+https://github.com/PrimeIntellect-ai/pccl.git@main#subdirectory=python/framework",
+    "datasetstream @ git+https://github.com/PrimeIntellect-ai/datasetstream@main"
 ]
 
 [project.optional-dependencies]
@@ -37,4 +41,4 @@ allow-direct-references = true # allow direct references to git repos in depende
 line-length = 120
 
 [tool.uv]
-dev-dependencies = ["ruff>=0.5.0", "pre-commit>=3.0.0","pytest>=7.0.0", "faker", "matplotlib"]
+dev-dependencies = ["ruff>=0.5.0", "pre-commit>=3.0.0", "pytest>=7.0.0", "faker", "matplotlib", "transformers"]
