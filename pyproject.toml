@@ -39,3 +39,13 @@ line-length = 120
 
 [tool.uv]
 dev-dependencies = ["ruff>=0.5.0", "pre-commit>=3.0.0","pytest>=7.0.0", "faker"]
+# Enforce a uv version that supports the friendly-duration form
+# (`"7 days"`) in the static pyproject parser. Older uvs silently parse
+# the value as an RFC 3339 date, emit a TOML parse warning, and proceed
+# *without* the cooldown — bypassing this security policy.
+required-version = ">=0.11.1"
+# Supply-chain cooldown: new PyPI uploads must age 7 days before resolution
+# picks them up. zeroband has no first-party PrimeIntellect dependencies in
+# its closure, so no exclude-newer-package exemptions are needed yet — add a
+# [tool.uv.exclude-newer-package] entry when that changes.
+exclude-newer = "7 days"
