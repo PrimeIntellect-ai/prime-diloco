@@ -1,5 +1,6 @@
 import copy
 import torch
+from unittest.mock import patch
 from zeroband.data import InterleaveDataset, ParquetDataset, SequencePackingDataSet, collate_fn
 from torch.utils.data import DataLoader
 from zeroband.data import load_all_datasets, DataConfig
@@ -270,3 +271,32 @@ def test_dataloader_parquet_dataset(parquet_files, tokenizer, num_workers):
             assert (batch1["input_ids"] == batch2["input_ids"]).all()
             assert (batch1["labels"] == batch2["labels"]).all()
             assert (batch1["seqlens"] == batch2["seqlens"]).all()
+
+
+def test_parquet_dataset_retries_transient_read_failure(parquet_files, tokenizer):
+    dataset = ParquetDataset(parquet_files[:1], tokenizer, read_retries=3)
+    real_parquet_file = pq.ParquetFile
+    attempts = 0
+
+    def flaky_parquet_file(path):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise OSError("HTTP 443 connection reset")
+        return real_parquet_file(path)
+
+    with patch("zeroband.data.pq.ParquetFile", side_effect=flaky_parquet_file):
+        with patch("zeroband.data.time.sleep"):
+            table = dataset._read_text_column(parquet_files[0])
+
+    assert len(table) == 100
+    assert attempts == 2
+
+
+def test_parquet_dataset_read_failure_after_retries(parquet_files, tokenizer):
+    dataset = ParquetDataset(parquet_files[:1], tokenizer, read_retries=2)
+
+    with patch("zeroband.data.pq.ParquetFile", side_effect=OSError("HTTP 443")):
+        with patch("zeroband.data.time.sleep"):
+            with pytest.raises(OSError, match="HTTP 443"):
+                dataset._read_text_column(parquet_files[0])

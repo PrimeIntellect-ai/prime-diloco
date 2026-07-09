@@ -1,5 +1,6 @@
 from dataclasses import dataclass, asdict
 import random
+import time
 from typing import Any, Generator, Optional, List, Dict, TypedDict, Union
 import functools
 import threading
@@ -149,11 +150,30 @@ class ParquetDataset(IterableDataset, Stateful):
     * [ ] handle mutli proc dataloader pytorch
     """
 
-    def __init__(self, files: List[str], tokenizer: PreTrainedTokenizer):
+    def __init__(self, files: List[str], tokenizer: PreTrainedTokenizer, read_retries: int = 3):
         self.arg_files = files
         self.tokenizer = tokenizer
+        self.read_retries = read_retries
 
         self.state = None
+
+    def _read_text_column(self, file: str):
+        last_error: Exception | None = None
+        for attempt in range(self.read_retries):
+            try:
+                parquet_file = pq.ParquetFile(file)
+                return parquet_file.read()["text"]
+            except Exception as e:
+                last_error = e
+                if attempt + 1 >= self.read_retries:
+                    break
+                delay = min(2**attempt, 30)
+                get_logger().warning(
+                    f"Failed to read parquet {file!r} ({e}); retry {attempt + 1}/{self.read_retries} in {delay}s"
+                )
+                time.sleep(delay)
+        assert last_error is not None
+        raise last_error
 
     def _lazy_init(self):
         worker_info = torch.utils.data.get_worker_info()
@@ -185,8 +205,7 @@ class ParquetDataset(IterableDataset, Stateful):
         while True:
             file = self.state.files[self.state.file_index]
 
-            parquet_file = pq.ParquetFile(file)
-            table = parquet_file.read()["text"]
+            table = self._read_text_column(file)
 
             while True:
                 row = table[self.state.row_index]
@@ -452,6 +471,7 @@ def _load_datasets(
     streaming: bool = True,
     probabilities: Optional[List[float]] = None,
     reverse_data_files: bool = False,
+    dataset_read_retries: int = 3,
 ) -> InterleaveDataset:
     get_logger().debug(dataset_names)
     ds_args = []
@@ -475,7 +495,11 @@ def _load_datasets(
     datasets = []
     for ds_arg in ds_args:
         # logger.debug(f"Loading dataset: {ds_arg['data_files']}")
-        _ds = ParquetDataset(files=ds_arg["data_files"], tokenizer=tokenizer)
+        _ds = ParquetDataset(
+            files=ds_arg["data_files"],
+            tokenizer=tokenizer,
+            read_retries=dataset_read_retries,
+        )
         datasets.append(_ds)
 
     if len(datasets) > 1:
@@ -526,6 +550,7 @@ def load_all_datasets(
         probabilities=_get_probabilities(data_config),
         reverse_data_files=data_config.reverse_data_files,
         tokenizer=tokenizer,
+        dataset_read_retries=data_config.dataset_read_retries,
     )
 
     get_logger().info(f"Train dataset: {ds}")
