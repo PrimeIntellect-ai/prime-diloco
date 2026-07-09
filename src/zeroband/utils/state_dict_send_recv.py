@@ -152,12 +152,13 @@ def recv_state_dict(pg: ProcessGroup, src_rank: int, og_state_dict: dict) -> dic
     for job in jobs:
         job.wait()
 
+    # Clone received payloads so the returned state dict does not alias og_state_dict tensors.
+    new_tensors: list[torch.Tensor] = []
     for tensor, data in zip(tensors, datas):
-        if isinstance(tensor, DTensor):
-            tensor = tensor.to_local()
-        tensor.copy_(data)
+        buffer = tensor.to_local() if isinstance(tensor, DTensor) else tensor
+        new_tensors.append(data.clone().to(dtype=buffer.dtype))
 
-    state_dict = _load_sendable_state_dict(tensors, state_dict)
+    state_dict = _load_sendable_state_dict(new_tensors, state_dict)
 
     # logger = get_logger()
     # logger.debug(f"recv tensors {get_tensor_list_signature(tensors)}")
