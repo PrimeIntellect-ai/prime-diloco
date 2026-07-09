@@ -26,6 +26,7 @@ class DataConfig(BaseConfig):
     data_world_size: int | None = None
     reverse_data_files: bool = False
     split_by_data_rank: bool = True
+    dataset_read_retries: int = 3
 
 
 class AdamConfig(BaseConfig):
