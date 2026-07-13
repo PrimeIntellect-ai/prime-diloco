@@ -402,6 +402,11 @@ class ElasticDeviceMesh:
             # no op if disabled
             return
 
+        if self.live_recovery.is_recovery_in_progress():
+            self._logger.info("Deferring global_pg reinit until live recovery completes")
+            self.live_recovery.wait_until_recovery_done()
+            return False
+
         time_start = time.perf_counter()
         self._logger.debug("[%s] Resolving world", self.world_info.global_unique_id)
         if self._global_leader:
@@ -583,6 +588,8 @@ def format_grid(grid):
 
 
 class LiveRecovery:
+    RECOVERY_POLL_INTERVAL = 0.05
+
     def __init__(self, store: dist.Store):
         self.logger = get_logger()
         self.world_info = get_world_info()
@@ -592,6 +599,31 @@ class LiveRecovery:
 
     def reset(self):
         self.store.set(f"rank_{self.world_info.global_rank}", "null")
+
+    def _recovery_status(self) -> str:
+        try:
+            return self.store.get("status").decode("utf-8")
+        except Exception:
+            return "idle"
+
+    def begin_recovery(self, src_rank: int, dest_rank: int) -> None:
+        """Mark cluster-wide live recovery in progress so peers defer PG reinit."""
+        self.store.set("status", f"in_progress:{src_rank}:{dest_rank}")
+
+    def end_recovery(self) -> None:
+        self.store.set("status", "idle")
+
+    def is_recovery_in_progress(self) -> bool:
+        return self._recovery_status().startswith("in_progress")
+
+    def wait_until_recovery_done(self, timeout: float = 3600.0) -> None:
+        if not self.is_recovery_in_progress():
+            return
+        start = time.perf_counter()
+        while self.is_recovery_in_progress():
+            if time.perf_counter() - start > timeout:
+                raise TimeoutError("Timed out waiting for live checkpoint recovery")
+            time.sleep(self.RECOVERY_POLL_INTERVAL)
 
     def should_send_ckpt_to(self) -> int | None:
         """use this function to check if someone is awaiting for a live ckpt"""

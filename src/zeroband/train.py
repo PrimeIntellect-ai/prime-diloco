@@ -240,41 +240,52 @@ def train(config: Config):
 
         if config.diloco is not None:
             assert diloco is not None
-            # this is a patch for now to allow live recovery worker to not affect the all reduce at all
+            elastic_device_mesh.live_recovery.wait_until_recovery_done()
 
             if not need_live_recovery:
                 elastic_device_mesh.maybe_reinit_global_pg(admit_joiners=True)
 
                 maybe_dest_rank = elastic_device_mesh.live_recovery.should_send_ckpt_to()
                 if maybe_dest_rank is not None:
+                    src_rank = elastic_device_mesh.world_info.global_rank
                     logger.info(f"Start live recovery to rank {maybe_dest_rank}")
-                    ckpt_manager.send_ckpt_to_peer(elastic_device_mesh.global_pg, maybe_dest_rank, blocking=True)
-
+                    elastic_device_mesh.live_recovery.begin_recovery(src_rank, maybe_dest_rank)
+                    try:
+                        ckpt_manager.send_ckpt_to_peer(
+                            elastic_device_mesh.global_pg, maybe_dest_rank, blocking=True
+                        )
+                    finally:
+                        elastic_device_mesh.live_recovery.end_recovery()
                     elastic_device_mesh.live_recovery.reset()
             else:
                 ## receiving
                 time_start_live_recovery = time.perf_counter()
-                logger.info(f"Start live recovery from rank {config.ckpt.live_recovery_rank_src}")
+                src_rank = config.ckpt.live_recovery_rank_src
+                dest_rank = elastic_device_mesh.world_info.global_rank
+                logger.info(f"Start live recovery from rank {src_rank}")
+                elastic_device_mesh.live_recovery.begin_recovery(src_rank, dest_rank)
+                try:
+                    ## we create grad buffer and opts stats mamnually, the value will be overwritten by the ckpt but we need the DTensor to be correctly init before loading it
 
-                ## we create grad buffer and opts stats mamnually, the value will be overwritten by the ckpt but we need the DTensor to be correctly init before loading it
+                    diloco.outer_optimizer.step()  # need to step to init the DTensor stats
 
-                diloco.outer_optimizer.step()  # need to step to init the DTensor stats
+                    ckpt_manager.recv_ckpt_from_peer(elastic_device_mesh.global_pg)
 
-                ckpt_manager.recv_ckpt_from_peer(elastic_device_mesh.global_pg)
+                    log_hash_training_state(
+                        config,
+                        model,
+                        inner_optimizer,
+                        diloco,
+                        metric_logger,
+                        step=training_progress.step,
+                        id="live_reco_recv",
+                    )
+                    need_live_recovery = False
 
-                log_hash_training_state(
-                    config,
-                    model,
-                    inner_optimizer,
-                    diloco,
-                    metric_logger,
-                    step=training_progress.step,
-                    id="live_reco_recv",
-                )
-                need_live_recovery = False
-
-                if config.ckpt.remote_data_load:
-                    ckpt_manager.remote_data_load()
+                    if config.ckpt.remote_data_load:
+                        ckpt_manager.remote_data_load()
+                finally:
+                    elastic_device_mesh.live_recovery.end_recovery()
 
                 logger.info("live recovery done in %f", time.perf_counter() - time_start_live_recovery)
 
